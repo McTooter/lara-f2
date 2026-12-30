@@ -341,6 +341,12 @@ class Logger: ObservableObject {
         if trimmed.isEmpty {
             return true
         }
+        // Terminus diagnostics start with "[terminus] ". ANE failures embed
+        // NSError / "Error Domain=" / "com.apple" text that the generic filter
+        // below would otherwise drop, hiding why runtime init failed.
+        if trimmed.hasPrefix("[terminus]") {
+            return false
+        }
         if isgarbageline(trimmed) {
             return true
         }
