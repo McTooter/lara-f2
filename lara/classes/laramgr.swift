@@ -32,11 +32,20 @@ private func clearImmutableForOverwriteIfNeeded(path: String) -> String? {
 
     if majorVersion >= 17 {
         let fm = FileManager.default
-        if fm.isWritableFile(atPath: path) { return nil }
+        // access(W_OK) can report writable while open(O_WRONLY) still returns
+        // EPERM on an immutable/append-only vnode (MobileGestalt on 27.x).
+        // Check st_flags as well as isWritableFile and clear immutable flags
+        // before giving up on elevation.
+        var st = stat()
+        let hasFlags = stat(path, &st) == 0 &&
+            (st.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)) != 0
+        if fm.isWritableFile(atPath: path) && !hasFlags { return nil }
+        let clearRC = hasFlags ? path.withCString { apfs_clear_immutable($0) } : 0
+        if fm.isWritableFile(atPath: path) && clearRC == 0 { return nil }
         let r1 = path.withCString { apfs_own($0, 501, 501) }
         let r2 = path.withCString { apfs_mod($0, UInt16(S_IFREG | 0o644)) }
         if r1 != 0 || r2 != 0 {
-            return "apfs_own/apfs_mod failed: own=\(r1) mod=\(r2)"
+            return "apfs_own/apfs_mod failed: own=\(r1) mod=\(r2) flags=\(clearRC)"
         }
         return nil
     }
@@ -1054,10 +1063,22 @@ final class laramgr: ObservableObject {
     
     private func sbxoverwrite(path: String, data: Data) -> (ok: Bool, message: String) {
         let immutableMessage = clearImmutableForOverwriteIfNeeded(path: path)
-        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        var fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
         if fd == -1 {
-            let prefix = immutableMessage.map { "\($0), " } ?? ""
-            return (false, "\(prefix)sbx open failed: errno=\(errno) \(String(cString: strerror(errno)))")
+            let firstErr = errno
+            // Retry once with a forced kernel-side elevation + immutable flag
+            // clear. On iOS 17+ MobileGestalt can report writable via access()
+            // but open() returns EPERM until APFS flags/ownership are cleared.
+            let clearRC = path.withCString { apfs_clear_immutable($0) }
+            let r1 = path.withCString { apfs_own($0, 501, 501) }
+            let r2 = path.withCString { apfs_mod($0, UInt16(S_IFREG | 0o644)) }
+            if clearRC == 0 || r1 == 0 || r2 == 0 {
+                fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+            }
+            if fd == -1 {
+                let prefix = immutableMessage.map { "\($0), " } ?? ""
+                return (false, "\(prefix)sbx open failed: errno=\(firstErr) \(String(cString: strerror(firstErr))) (retry clear=\(clearRC) own=\(r1) mod=\(r2))")
+            }
         }
         defer { close(fd) }
         

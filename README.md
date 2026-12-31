@@ -339,8 +339,10 @@ Third-party components retain their licenses under `lara/licenses/`: ChOma (MIT)
   `com.apple.private.security.storage.AppBundles` entitlement; results depend on the active
   lifecycle session and are logged.
 - **Unblacklist** clears the legacy `MobileIdentityData` plists
-  (`Rejections.plist`, `AuthListBannedUpps.plist`, `AuthListBannedCdHashes.plist`). Newer iOS
-  versions may also keep bans in `mis.db`/OCSP caches, which this button does not clear.
+  (`Rejections.plist`, `AuthListBannedUpps.plist`, `AuthListBannedCdHashes.plist`) and, on
+  iOS 26+, the banned profile/CDHash tables and rejection flags in `mis.db` (with iOS 27
+  sandbox token/path-window access). It does not clear Apple server-side revocations or
+  unrelated OCSP/network caches.
 - **Some tweaks are experimental**: Gravity Lite, Cylinder live Lua animation, darkboard,
   and third-party Cyanide ports can behave differently between iOS builds. Always keep a
   recent backup and be ready to reboot after a panic.
